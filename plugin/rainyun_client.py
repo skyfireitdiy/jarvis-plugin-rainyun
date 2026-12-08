@@ -242,3 +242,71 @@ def list_servers_all(is_rgpu: bool = False, max_pages: int = 50) -> List[Dict[st
             break
         page += 1
     return records
+
+
+# ---------------------------------------------------------------------------
+# 通用端点层（覆盖雨云 API 全部端点，元数据来自 plugin/endpoints.json）
+# ---------------------------------------------------------------------------
+_ENDPOINTS_CACHE: Optional[Dict[str, Any]] = None
+
+
+def load_endpoints() -> Dict[str, Any]:
+    """加载 plugin/endpoints.json 元数据（进程内缓存）。"""
+    global _ENDPOINTS_CACHE
+    if _ENDPOINTS_CACHE is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "endpoints.json")
+        with open(path, "r", encoding="utf-8") as f:
+            _ENDPOINTS_CACHE = json.load(f)
+    return _ENDPOINTS_CACHE
+
+
+def list_endpoints(tag: Optional[str] = None, method: Optional[str] = None) -> List[Dict[str, Any]]:
+    """列出端点元数据，可按 tag / method 过滤。"""
+    items = load_endpoints().get("endpoints", [])
+    out = []
+    for e in items:
+        if tag and tag not in (e.get("tags") or []):
+            continue
+        if method and e.get("method", "").upper() != method.upper():
+            continue
+        out.append(e)
+    return out
+
+
+def find_endpoint(method: str, path: str) -> Optional[Dict[str, Any]]:
+    """按 method + path 精确查找端点元数据。"""
+    method = method.upper()
+    for e in load_endpoints().get("endpoints", []):
+        if e.get("method") == method and e.get("path") == path:
+            return e
+    return None
+
+
+def _fill_path(path: str, path_params: Dict[str, Any]) -> str:
+    """把 /product/rcs/{id}/ 中的 {id} 替换为实际值。"""
+    out = path
+    for k, v in (path_params or {}).items():
+        out = out.replace("{" + str(k) + "}", str(v))
+    return out
+
+
+def call_endpoint(
+    method: str,
+    path: str,
+    *,
+    path_params: Optional[Dict[str, Any]] = None,
+    query: Optional[Dict[str, Any]] = None,
+    body: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """通用调用任意雨云端点。
+
+    - ``path`` 可含占位符（如 ``/product/rcs/{id}/start``），由 ``path_params`` 填充；
+    - ``query`` 为查询参数；``body`` 为 JSON 请求体。
+    返回 ``{"success": True, "data": ...}`` 或 ``{"success": False, "error": {...}}``。
+    """
+    try:
+        real_path = _fill_path(path, path_params or {})
+        data = _request(method, real_path, query=query, body=body)
+    except RainYunError as e:
+        return _err(e.code, e.message)
+    return _ok(data)

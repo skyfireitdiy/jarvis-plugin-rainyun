@@ -86,6 +86,47 @@ def _fail(result: Dict[str, Any]) -> int:
     return 1
 
 
+def _parse_kv(pairs: List[str]) -> Dict[str, Any]:
+    """把 ["k=v", ...] 解析为 dict；值以 { 或 [ 开头时按 JSON 解析。"""
+    out: Dict[str, Any] = {}
+    for item in pairs or []:
+        if "=" not in item:
+            raise ValueError(f"参数应为 K=V 形式：{item}")
+        k, v = item.split("=", 1)
+        k = k.strip()
+        if v[:1] in ("{", "["):
+            try:
+                out[k] = json.loads(v)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"参数 {k} 的 JSON 无效：{e}")
+        else:
+            out[k] = v
+    return out
+
+
+def _warn_missing_required(method, path, path_params, query, body) -> None:
+    """调用前提示端点是否存在、是否缺少必填参数（仅告警，不阻断）。"""
+    ep = client.find_endpoint(method, path)
+    if ep is None:
+        print(f"⚠ 未在端点表中找到 {method} {path}，仍将尝试调用", file=sys.stderr)
+        return
+    missing = []
+    for p in ep.get("params") or []:
+        if not p.get("required"):
+            continue
+        loc, name = p.get("in"), p.get("name")
+        if loc == "path" and name not in (path_params or {}):
+            missing.append(f"--path-param {name}=...")
+        elif loc == "query" and name not in (query or {}):
+            missing.append(f"--query {name}=...")
+        elif loc in ("body", "formData") and not body:
+            missing.append(f"--body '{{...}}'（字段 {name}）")
+    if missing:
+        print("⚠ 该端点缺少必填参数，可能返回“输入参数无效”：", file=sys.stderr)
+        for m in missing:
+            print(f"    {m}", file=sys.stderr)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rainyun",
@@ -112,6 +153,26 @@ def _build_parser() -> argparse.ArgumentParser:
 
     pw = sub.add_parser("password", help="查看机器登录密码")
     pw.add_argument("id", type=int)
+
+    # --- 通用端点命令（覆盖雨云 API 全部端点）---
+    tags = sub.add_parser("tags", help="列出所有产品线标签（tag）")
+    tags.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    eps = sub.add_parser("endpoints", help="列出端点元数据（可按 tag/method 过滤）")
+    eps.add_argument("--tag", help="按产品线标签过滤，如 domain/rcs/ssl")
+    eps.add_argument("--method", help="按 HTTP 方法过滤，如 GET/POST")
+    eps.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    api = sub.add_parser("api", help="通用调用任意雨云端点")
+    api.add_argument("method", help="HTTP 方法：GET/POST/PUT/DELETE/PATCH")
+    api.add_argument("path", help="端点路径，可含 {id} 等占位符，如 /product/rcs/{id}/start")
+    api.add_argument("--path-param", action="append", default=[], metavar="K=V",
+                     help="路径占位符取值，可重复，如 --path-param id=123")
+    api.add_argument("--query", action="append", default=[], metavar="K=V",
+                     help="查询参数，可重复；值以 { 或 [ 开头按 JSON 解析")
+    api.add_argument("--body", help="JSON 请求体字符串，如 '{\"cert\":\"...\"}'")
+    api.add_argument("--yes", action="store_true", help="写操作（POST/PUT/DELETE/PATCH）确认执行")
+    api.add_argument("--json", action="store_true", help="以 JSON 输出（默认即 JSON）")
 
     return p
 
@@ -198,6 +259,49 @@ def main(argv: List[str] | None = None) -> int:
         if not result.get("success"):
             return _fail(result)
         print((result["data"] or {}).get("password") or "（未设置密码）")
+        return 0
+
+    if args.cmd == "tags":
+        tags = sorted({t for e in client.list_endpoints() for t in (e.get("tags") or [])})
+        if args.json:
+            _print_json(tags)
+        else:
+            for t in tags:
+                print(t)
+        return 0
+
+    if args.cmd == "endpoints":
+        eps = client.list_endpoints(tag=args.tag, method=args.method)
+        if args.json:
+            _print_json(eps)
+            return 0
+        for e in eps:
+            print(f"{e['method']:6s} {e['path']:55s} {e['summary']}")
+        print(f"\n共 {len(eps)} 个端点")
+        return 0
+
+    if args.cmd == "api":
+        method = args.method.upper()
+        if method in ("POST", "PUT", "DELETE", "PATCH") and not args.yes:
+            print(
+                f"✗ 写操作 {method} {args.path} 需加 --yes 确认后执行",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            path_params = _parse_kv(args.path_param)
+            query = _parse_kv(args.query)
+            body = json.loads(args.body) if args.body else None
+        except ValueError as e:
+            print(f"✗ 参数解析失败：{e}", file=sys.stderr)
+            return 2
+        _warn_missing_required(method, args.path, path_params, query, body)
+        result = client.call_endpoint(
+            method, args.path, path_params=path_params, query=query, body=body
+        )
+        if not result.get("success"):
+            return _fail(result)
+        _print_json(result["data"])
         return 0
 
     return 0
