@@ -44,6 +44,25 @@ def get_api_key() -> str:
     return (os.environ.get(API_KEY_ENV) or "").strip()
 
 
+def api_key_source() -> str:
+    """返回当前 key 来源：``env`` / ``none``（不暴露 key 本身）。"""
+    return "env" if get_api_key() else "none"
+
+
+def set_api_key(key: str) -> None:
+    """把 API key 注入 gateway 进程环境变量（仅内存，不落盘）。空串表示清除。"""
+    key = (key or "").strip()
+    if key:
+        os.environ[API_KEY_ENV] = key
+    else:
+        clear_api_key()
+
+
+def clear_api_key() -> None:
+    """从 gateway 进程环境变量移除 API key（仅内存）。"""
+    os.environ.pop(API_KEY_ENV, None)
+
+
 def _base_url() -> str:
     return (os.environ.get("RAINYUN_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
 
@@ -64,7 +83,7 @@ def _request(
     if not key:
         raise RainYunError(
             "NO_API_KEY",
-            f"未配置雨云 API key，请设置环境变量 {API_KEY_ENV}",
+            f"未配置雨云 API key，请在侧边栏「雨云」设置，或设置环境变量 {API_KEY_ENV}",
         )
 
     url = _base_url() + path

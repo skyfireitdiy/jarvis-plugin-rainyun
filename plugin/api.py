@@ -11,6 +11,7 @@
 - 各产品线常用只读函数：domain/ssl/rcs/rgs/ros/rvh/rbm/rca/user/product 汇总。
 
 API key 从环境变量 ``RAINYUN_API_KEY`` 读取（gateway 进程环境）。
+前端侧边栏保存 key 时经 ``set_api_key`` 注入该环境变量（仅进程内存，不落盘）。
 每个函数返回 ``{"success": bool, "data": ...}`` 或
 ``{"success": False, "error": {"code": ..., "message": ...}}``。
 """
@@ -50,15 +51,28 @@ def list_tags(**_kwargs):
 
 
 def api_key_status(**_kwargs):
-    """返回 API key 是否已配置（不返回 key 本身）。"""
-    configured = bool(client.get_api_key())
+    """返回 API key 是否已配置及来源（不返回 key 本身）。"""
+    source = client.api_key_source()
     return {
         "success": True,
         "data": {
-            "configured": configured,
+            "configured": source != "none",
+            "source": source,  # env / file / none
             "env": client.API_KEY_ENV,
         },
     }
+
+
+def set_api_key(api_key: str = "", **_kwargs):
+    """把 API key 注入 gateway 进程环境变量（仅内存，不落盘）。空串表示清除。"""
+    client.set_api_key(api_key)
+    return api_key_status()
+
+
+def clear_api_key(**_kwargs):
+    """从 gateway 进程环境变量移除 API key（仅内存）。"""
+    client.clear_api_key()
+    return api_key_status()
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +202,8 @@ PUBLIC_FUNCTIONS = [
     "list_endpoints",
     "list_tags",
     "api_key_status",
+    "set_api_key",
+    "clear_api_key",
     # 产品线只读
     "product_summary",
     "list_domains",

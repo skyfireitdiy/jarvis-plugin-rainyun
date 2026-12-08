@@ -2,9 +2,13 @@
 // 约定：纯浏览器 ES module，用 window.Vue 渲染，导出 default 组件，不 import 'vue'。
 // 功能：浏览雨云云服务器列表与详情，一键启动/关闭/重启，查看监控与机器密码。
 // 数据：经 gateway 插件功能代理端点（/api/plugins/{node}/function-call）调用
-//       plugin/api.py 白名单函数；API key 由 gateway 进程从环境变量
-//       RAINYUN_API_KEY 读取，前端不接触 key。
+//       plugin/api.py 白名单函数；API key 存于浏览器 localStorage，保存时
+//       注入 gateway 进程环境变量 RAINYUN_API_KEY（仅内存），业务请求不携带 key。
 const PLUGIN = "rainyun";
+// API key 仅保存在浏览器本地存储（localStorage），不落盘到后端。
+// 用户保存时通过一次请求把 key 注入 gateway 进程环境变量（仅内存），
+// 之后后端发雨云请求从环境变量读取；业务请求本身不携带 key。
+const KEY_STORAGE = "rainyun_api_key";
 
 // 复刻 App.vue 的 gateway 地址解析（侧边栏组件无 props 注入，需自行解析）
 function parseGatewayAddress(address) {
@@ -124,6 +128,11 @@ export default {
       selected: null, // 当前查看详情的实例
       monitor: null, // 当前实例监控数据
       password: "", // 当前实例密码（点击后加载）
+      keyStatus: { configured: false, source: "none" }, // API key 状态
+      showKeyForm: false, // 是否展开 key 设置表单
+      keyInput: "", // 输入框中的 key（不回显已保存的 key）
+      keySaving: false,
+      keyLocal: "", // 浏览器本地存储中的 key（仅前端持有，不回显）
     };
   },
   computed: {
@@ -135,11 +144,86 @@ export default {
     if (this.nodes && this.nodes.length > 0) {
       this.nodeId = this.nodes[0].node_id || "master";
     }
-    this.refresh();
+    this.keyLocal = (localStorage.getItem(KEY_STORAGE) || "").trim();
+    this.loadKeyStatus();
   },
   methods: {
     fmtTime,
     statusColor,
+    async loadKeyStatus() {
+      try {
+        const st = await callFunction("api_key_status", {}, this.nodeId);
+        this.keyStatus = st || { configured: false, source: "none" };
+      } catch (e) {
+        this.keyStatus = { configured: false, source: "none" };
+      }
+      // 后端进程未配置但浏览器本地有 key：自动注入一次（gateway 重启后需重新注入）
+      if (!this.keyStatus.configured && this.keyLocal) {
+        try {
+          const st = await callFunction(
+            "set_api_key",
+            { api_key: this.keyLocal },
+            this.nodeId,
+          );
+          this.keyStatus = st || { configured: true, source: "env" };
+        } catch (e) {
+          /* 注入失败则按未配置处理 */
+        }
+      }
+      // 未配置则自动展开设置表单；已配置则加载列表
+      if (!this.keyStatus.configured) {
+        this.showKeyForm = true;
+      } else {
+        this.refresh();
+      }
+    },
+    async saveKey() {
+      const key = (this.keyInput || "").trim();
+      if (!key) {
+        this.error = "请输入 API Key";
+        return;
+      }
+      this.keySaving = true;
+      this.error = "";
+      this.message = "";
+      try {
+        // 先注入后端进程环境变量（仅内存），成功后再写入浏览器本地存储
+        const st = await callFunction(
+          "set_api_key",
+          { api_key: key },
+          this.nodeId,
+        );
+        this.keyStatus = st || { configured: true, source: "env" };
+        this.keyLocal = key;
+        localStorage.setItem(KEY_STORAGE, key);
+        this.keyInput = "";
+        this.showKeyForm = false;
+        this.message = "API Key 已保存";
+        this.refresh();
+      } catch (e) {
+        this.error = e.message || String(e);
+      } finally {
+        this.keySaving = false;
+      }
+    },
+    async clearKey() {
+      if (!window.confirm("确认清除已保存的 API Key？")) return;
+      this.error = "";
+      this.message = "";
+      try {
+        const st = await callFunction("clear_api_key", {}, this.nodeId);
+        this.keyStatus = st || { configured: false, source: "none" };
+        this.keyLocal = "";
+        localStorage.removeItem(KEY_STORAGE);
+        this.servers = [];
+        this.total = 0;
+        this.selected = null;
+        this.showKeyForm = true;
+        this.message = "API Key 已清除";
+      } catch (e) {
+        this.error = e.message || String(e);
+      }
+    },
     async refresh() {
       this.loading = true;
       this.error = "";
@@ -253,8 +337,32 @@ export default {
   <div style="padding:12px;font-size:13px;color:#ddd;overflow:auto;height:100%;box-sizing:border-box;">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
       <strong style="font-size:14px;">雨云</strong>
-      <button @click="refresh()" :disabled="loading"
-        style="padding:4px 8px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;">🔄</button>
+      <div style="display:flex;gap:6px;">
+        <button @click="showKeyForm = !showKeyForm" title="设置 API Key"
+          style="padding:4px 8px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;">⚙</button>
+        <button @click="refresh()" :disabled="loading"
+          style="padding:4px 8px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;">🔄</button>
+      </div>
+    </div>
+
+    <!-- API Key 设置区 -->
+    <div v-if="showKeyForm" style="margin-bottom:10px;padding:8px;background:#252526;border-radius:6px;">
+      <div style="font-size:12px;margin-bottom:6px;color:#888;">
+        API Key 状态：
+        <span v-if="keyStatus.configured" style="color:#3fb950;">已配置</span>
+        <span v-else style="color:#d29922;">未配置</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <input v-model="keyInput" type="password" placeholder="粘贴雨云 API Key"
+          style="flex:1;min-width:0;padding:5px 6px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;" />
+        <button @click="saveKey()" :disabled="keySaving"
+          style="padding:5px 10px;background:#238636;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">保存</button>
+        <button v-if="keyStatus.configured" @click="clearKey()"
+          style="padding:5px 10px;background:#da3633;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">清除</button>
+      </div>
+      <div style="font-size:11px;color:#888;margin-top:6px;">
+        在雨云控制台「用户 / API 密钥」创建，需具备相应产品线权限。Key 仅保存在本浏览器，不写入后端磁盘。
+      </div>
     </div>
     <div v-if="nodes && nodes.length > 0" style="display:flex;align-items:center;gap:6px;margin-bottom:10px;">
       <span style="font-size:11px;color:#888;">节点</span>
@@ -269,7 +377,10 @@ export default {
 
     <!-- 列表视图 -->
     <div v-if="!selected">
-      <div v-if="loading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
+      <div v-if="!keyStatus.configured" style="color:#d29922;padding:20px;text-align:center;font-size:12px;">
+        请先在上方设置雨云 API Key
+      </div>
+      <div v-else-if="loading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
       <div v-else-if="servers.length === 0" style="color:#888;padding:20px;text-align:center;">暂无云服务器</div>
       <div v-for="s in servers" :key="s.ID" @click="openServer(s)"
         style="padding:8px;margin-bottom:6px;background:#252526;border-radius:6px;cursor:pointer;border-left:3px solid #58a6ff;">
