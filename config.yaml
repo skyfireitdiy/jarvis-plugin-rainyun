@@ -2,10 +2,12 @@
 id: rainyun
 name: 雨云助手
 description: >-
-  雨云（RainYun）云服务器管理助手。通过雨云 API 查看云服务器列表与详情，
-  执行启动 / 关闭 / 重启，查询历史监控与机器密码。提供插件内 CLI 脚本
+  雨云（RainYun）管理助手，覆盖雨云 API 全部 427 个端点。可查看/管理云服务器
+  （RCS，含启动/关闭/重启/监控/密码），并操作域名、SSL 证书、游戏云 RGS、
+  对象存储 ROS、虚拟主机 RVH、裸金属 RBM、云应用 RCA、账户与账单等产品线，
+  也可通过通用 api 命令调用任意雨云端点。提供插件内 CLI 脚本
   （plugin/rainyun_cli.py）与前端侧边栏视图。API key 从环境变量 RAINYUN_API_KEY 读取。
-  用户说「雨云」「rainyun」「云服务器」「RCS」「查我的服务器」「重启/关机/开机某实例」时使用。
+  用户说「雨云」「rainyun」「云服务器」「RCS」「域名」「SSL」「查我的服务器」等时使用。
 version: 0.1.0
 license: MIT
 logo: frontend/icon.svg
@@ -26,9 +28,9 @@ dependencies:
 capabilities:
   - name: "雨云 CLI"
     description: >-
-      plugin/rainyun_cli.py：list/show/start/stop/reboot/monitor/password，
-      管理雨云云服务器（RCS）。API key 读环境变量 RAINYUN_API_KEY。
-      用法：python plugin/rainyun_cli.py <子命令>。
+      plugin/rainyun_cli.py：list/show/start/stop/reboot/monitor/password 管理云服务器（RCS）；
+      tags/endpoints 枚举全部 427 个端点；api 通用调用任意端点（写操作需 --yes）。
+      API key 读环境变量 RAINYUN_API_KEY。用法：python plugin/rainyun_cli.py <子命令>。
   - name: "雨云侧边栏"
     description: >-
       工作区侧边栏「雨云」视图：浏览云服务器列表与详情，一键启动/关闭/重启，
