@@ -133,6 +133,19 @@ export default {
       keyInput: "", // 输入框中的 key（不回显已保存的 key）
       keySaving: false,
       keyLocal: "", // 浏览器本地存储中的 key（仅前端持有，不回显）
+      activeTab: "rcs", // 当前资源 Tab
+      resLoading: false, // 非 RCS 资源列表加载中
+      resError: "", // 非 RCS 资源列表错误
+      resources: {
+        // 各资源列表缓存（RCS 用 servers 单独管理）
+        domains: [],
+        ssl: [],
+        rgs: [],
+        ros: [],
+        rbm: [],
+        rca: [],
+        account: null,
+      },
     };
   },
   computed: {
@@ -332,6 +345,50 @@ export default {
         return obj;
       });
     },
+    // 切换资源 Tab 并按需加载
+    switchTab(tab) {
+      this.activeTab = tab;
+      this.selected = null;
+      this.error = "";
+      this.message = "";
+      if (tab === "rcs") {
+        if (this.servers.length === 0) this.refresh();
+      } else {
+        this.loadResource(tab);
+      }
+    },
+    // 各资源类型对应的后端函数
+    resourceFn(tab) {
+      return {
+        domains: "list_domains",
+        ssl: "list_ssl",
+        rgs: "list_rgs",
+        ros: "list_ros",
+        rbm: "list_rbm",
+        rca: "list_rca_projects",
+        account: "user_profile",
+      }[tab];
+    },
+    async loadResource(tab) {
+      const fn = this.resourceFn(tab);
+      if (!fn) return;
+      this.resLoading = true;
+      this.resError = "";
+      try {
+        const data = await callFunction(fn, {}, this.nodeId);
+        if (tab === "account") {
+          this.resources.account = data || null;
+        } else {
+          this.resources[tab] = (data && data.Records) || [];
+        }
+      } catch (e) {
+        this.resError = e.message || String(e);
+        if (tab === "account") this.resources.account = null;
+        else this.resources[tab] = [];
+      } finally {
+        this.resLoading = false;
+      }
+    },
   },
   template: `
   <div style="padding:12px;font-size:13px;color:#ddd;overflow:auto;height:100%;box-sizing:border-box;">
@@ -375,28 +432,96 @@ export default {
     <div v-if="message" style="margin-bottom:8px;padding:6px;background:#1f6feb33;border-radius:4px;font-size:12px;">{{ message }}</div>
     <div v-if="error" style="margin-bottom:8px;padding:6px;background:#f8514933;border-radius:4px;font-size:12px;color:#f85149;">{{ error }}</div>
 
+    <!-- 资源 Tab 栏 -->
+    <div v-if="keyStatus.configured && !selected" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px;">
+      <button v-for="t in [
+          {k:'rcs',n:'云服务器'},{k:'domains',n:'域名'},{k:'ssl',n:'SSL'},
+          {k:'rgs',n:'游戏云'},{k:'ros',n:'对象存储'},{k:'rbm',n:'裸金属'},
+          {k:'rca',n:'云应用'},{k:'account',n:'账户'}
+        ]" :key="t.k" @click="switchTab(t.k)"
+        :style="{padding:'4px 8px',border:'none',borderRadius:'4px',cursor:'pointer',fontSize:'12px',
+          background: activeTab===t.k ? '#1f6feb' : '#333',
+          color: activeTab===t.k ? '#fff' : '#ddd'}">{{ t.n }}</button>
+    </div>
+
     <!-- 列表视图 -->
     <div v-if="!selected">
       <div v-if="!keyStatus.configured" style="color:#d29922;padding:20px;text-align:center;font-size:12px;">
         请先在上方设置雨云 API Key
       </div>
-      <div v-else-if="loading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
-      <div v-else-if="servers.length === 0" style="color:#888;padding:20px;text-align:center;">暂无云服务器</div>
-      <div v-for="s in servers" :key="s.ID" @click="openServer(s)"
-        style="padding:8px;margin-bottom:6px;background:#252526;border-radius:6px;cursor:pointer;border-left:3px solid #58a6ff;">
-        <div style="display:flex;justify-content:space-between;">
-          <span style="color:#888;">#{{ s.ID }} {{ s.Tag || '' }}</span>
-          <span :style="{color: statusColor(s.Status), fontSize:'11px'}">{{ s.Status }}</span>
+
+      <!-- 云服务器 -->
+      <template v-else-if="activeTab === 'rcs'">
+        <div v-if="loading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
+        <div v-else-if="servers.length === 0" style="color:#888;padding:20px;text-align:center;">暂无云服务器</div>
+        <div v-for="s in servers" :key="s.ID" @click="openServer(s)"
+          style="padding:8px;margin-bottom:6px;background:#252526;border-radius:6px;cursor:pointer;border-left:3px solid #58a6ff;">
+          <div style="display:flex;justify-content:space-between;">
+            <span style="color:#888;">#{{ s.ID }} {{ s.Tag || '' }}</span>
+            <span :style="{color: statusColor(s.Status), fontSize:'11px'}">{{ s.Status }}</span>
+          </div>
+          <div style="margin-top:2px;font-weight:600;">{{ s.OsName || '未知系统' }}</div>
+          <div style="font-size:11px;color:#888;margin-top:2px;">
+            {{ s.CPU }}核 / {{ s.Memory }}MB / {{ s.Disk }}GB · {{ s.MainIPv4 || '无公网IP' }}
+          </div>
+          <div style="font-size:11px;color:#888;margin-top:2px;">到期 {{ fmtTime(s.ExpDate) }}</div>
         </div>
-        <div style="margin-top:2px;font-weight:600;">{{ s.OsName || '未知系统' }}</div>
-        <div style="font-size:11px;color:#888;margin-top:2px;">
-          {{ s.CPU }}核 / {{ s.Memory }}MB / {{ s.Disk }}GB · {{ s.MainIPv4 || '无公网IP' }}
+        <div v-if="servers.length > 0" style="text-align:center;font-size:11px;color:#888;margin-top:10px;">
+          共 {{ total }} 台
         </div>
-        <div style="font-size:11px;color:#888;margin-top:2px;">到期 {{ fmtTime(s.ExpDate) }}</div>
-      </div>
-      <div v-if="servers.length > 0" style="text-align:center;font-size:11px;color:#888;margin-top:10px;">
-        共 {{ total }} 台
-      </div>
+      </template>
+
+      <!-- 非 RCS 资源 -->
+      <template v-else>
+        <div v-if="resLoading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
+        <div v-else-if="resError" style="color:#f85149;padding:12px;font-size:12px;">{{ resError }}</div>
+
+        <!-- 域名 -->
+        <template v-else-if="activeTab === 'domains'">
+          <div v-if="resources.domains.length === 0" style="color:#888;padding:20px;text-align:center;">暂无域名</div>
+          <div v-for="d in resources.domains" :key="d.id"
+            style="padding:8px;margin-bottom:6px;background:#252526;border-radius:6px;border-left:3px solid #58a6ff;">
+            <div style="display:flex;justify-content:space-between;">
+              <strong>{{ d.domain }}</strong>
+              <span style="font-size:11px;color:#888;">{{ d.status }}</span>
+            </div>
+            <div style="font-size:11px;color:#888;margin-top:2px;">到期 {{ fmtTime(d.exp_date) }}</div>
+          </div>
+        </template>
+
+        <!-- SSL -->
+        <template v-else-if="activeTab === 'ssl'">
+          <div v-if="resources.ssl.length === 0" style="color:#888;padding:20px;text-align:center;">暂无证书</div>
+          <div v-for="c in resources.ssl" :key="c.ID"
+            style="padding:8px;margin-bottom:6px;background:#252526;border-radius:6px;border-left:3px solid #3fb950;">
+            <div style="font-weight:600;">{{ c.Domain }}</div>
+            <div style="font-size:11px;color:#888;margin-top:2px;">签发：{{ c.Issuer }}</div>
+            <div style="font-size:11px;color:#888;">到期 {{ fmtTime(c.ExpDate) }}</div>
+          </div>
+        </template>
+
+        <!-- 游戏云 / 对象存储 / 裸金属 / 云应用：通用列表 -->
+        <template v-else-if="['rgs','ros','rbm','rca'].includes(activeTab)">
+          <div v-if="resources[activeTab].length === 0" style="color:#888;padding:20px;text-align:center;">暂无资源</div>
+          <div v-for="(r, i) in resources[activeTab]" :key="i"
+            style="padding:8px;margin-bottom:6px;background:#252526;border-radius:6px;border-left:3px solid #58a6ff;">
+            <div style="font-size:12px;word-break:break-all;">{{ JSON.stringify(r) }}</div>
+          </div>
+        </template>
+
+        <!-- 账户 -->
+        <template v-else-if="activeTab === 'account'">
+          <div v-if="!resources.account" style="color:#888;padding:20px;text-align:center;">暂无数据</div>
+          <div v-else style="padding:10px;background:#252526;border-radius:6px;font-size:12px;line-height:1.9;">
+            <div>用户：{{ resources.account.Name }}</div>
+            <div>邮箱：{{ resources.account.Email }}</div>
+            <div>手机：{{ resources.account.Phone }}</div>
+            <div>余额：<span style="color:#3fb950;">¥{{ resources.account.Money }}</span></div>
+            <div>积分：{{ resources.account.Points }}</div>
+            <div>注册：{{ fmtTime(resources.account.RegisterTime) }}</div>
+          </div>
+        </template>
+      </template>
     </div>
 
     <!-- 详情视图 -->
