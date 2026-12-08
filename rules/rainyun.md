@@ -10,10 +10,10 @@ license: MIT
 雨云（RainYun）云服务器（RCS）管理能力，通过插件内 CLI 脚本使用。
 API key 从环境变量 `RAINYUN_API_KEY` 读取，无需在命令中传 key。
 
-CLI 脚本位于插件目录的 `plugin/rainyun_cli.py`。下文命令中的
-`$RAINYUN_CLI` 指该脚本路径（通常为
-`~/.jarvis/plugins/rainyun/plugin/rainyun_cli.py`），执行方式为
-`python "$RAINYUN_CLI" <子命令>`。
+插件安装时会经 `uv tool install -e` 把 CLI 注册为全局命令 `rainyun`
+（可编辑安装，指向插件目录，源码更新即时生效）。下文命令直接以
+`rainyun <子命令>` 调用；若命令不存在，说明安装钩子未生效，可手动执行
+`cd ~/.jarvis/plugins/rainyun && uv tool install -e . --force`。
 
 ## 何时使用
 
@@ -40,15 +40,15 @@ CLI 脚本位于插件目录的 `plugin/rainyun_cli.py`。下文命令中的
 ## 命令速查
 
 ```bash
-python "$RAINYUN_CLI" list                    # 列出云服务器（表格）
-python "$RAINYUN_CLI" list --json             # 列表（JSON）
-python "$RAINYUN_CLI" list --rgpu             # 列出 GPU 云服务器
-python "$RAINYUN_CLI" show <id>               # 实例详情
-python "$RAINYUN_CLI" start <id>              # 启动
-python "$RAINYUN_CLI" stop <id>               # 关闭
-python "$RAINYUN_CLI" reboot <id>             # 重启
-python "$RAINYUN_CLI" monitor <id> --minutes 60   # 最近 60 分钟监控
-python "$RAINYUN_CLI" password <id>           # 查看机器登录密码
+rainyun list                    # 列出云服务器（表格）
+rainyun list --json             # 列表（JSON）
+rainyun list --rgpu             # 列出 GPU 云服务器
+rainyun show <id>               # 实例详情
+rainyun start <id>              # 启动
+rainyun stop <id>               # 关闭
+rainyun reboot <id>             # 重启
+rainyun monitor <id> --minutes 60   # 最近 60 分钟监控
+rainyun password <id>           # 查看机器登录密码
 ```
 
 ## 通用命令（覆盖雨云全部 API 端点）
@@ -57,11 +57,11 @@ python "$RAINYUN_CLI" password <id>           # 查看机器登录密码
 可用以下命令枚举与调用：
 
 ```bash
-python "$RAINYUN_CLI" tags                       # 列出所有产品线标签（tag）
-python "$RAINYUN_CLI" endpoints                  # 列出全部端点（method + path + 说明）
-python "$RAINYUN_CLI" endpoints --tag domain     # 按产品线过滤，如 domain/rcs/ssl
-python "$RAINYUN_CLI" endpoints --method GET     # 按 HTTP 方法过滤
-python "$RAINYUN_CLI" api <METHOD> <PATH> [参数]  # 通用调用任意端点
+rainyun tags                       # 列出所有产品线标签（tag）
+rainyun endpoints                  # 列出全部端点（method + path + 说明）
+rainyun endpoints --tag domain     # 按产品线过滤，如 domain/rcs/ssl
+rainyun endpoints --method GET     # 按 HTTP 方法过滤
+rainyun api <METHOD> <PATH> [参数]  # 通用调用任意端点
 ```
 
 `api` 命令参数：
@@ -76,11 +76,11 @@ python "$RAINYUN_CLI" api <METHOD> <PATH> [参数]  # 通用调用任意端点
 
 ```bash
 # 查询域名列表
-python "$RAINYUN_CLI" api GET /product/domain/ --query 'options={"page":1,"perPage":20}'
+rainyun api GET /product/domain/ --query 'options={"page":1,"perPage":20}'
 # 查询账户资料
-python "$RAINYUN_CLI" api GET /user/
+rainyun api GET /user/
 # 重启某云服务器（写操作，需 --yes 且已获用户同意）
-python "$RAINYUN_CLI" api POST /product/rcs/285832/reboot --yes
+rainyun api POST /product/rcs/285832/reboot --yes
 ```
 
 > 提示：`api` 命令会在调用前校验端点是否存在、是否缺少必填参数，并给出
